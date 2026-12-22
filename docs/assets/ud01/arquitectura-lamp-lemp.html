@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Flujo HTTP/HTTPS en arquitecturas LAMP vs. LEMP</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+    --purple: #7c3aed; --purple-soft: rgba(124, 58, 237, 0.12);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+    --purple: #a78bfa; --purple-soft: rgba(167, 139, 250, 0.18);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: stretch; }
+  @media (max-width: 720px) { .flow { grid-template-columns: 1fr 1fr; } }
+  .node { background: var(--card); border: 1.5px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; transition: all 220ms var(--ease); opacity: 0.55; }
+  .node.active { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .node.done { opacity: 0.92; border-color: var(--ok); }
+  .node-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+  .node.active .node-tag { color: var(--accent); }
+  .node.done .node-tag { color: var(--ok); }
+  .node-title { font-size: 13.5px; font-weight: 700; }
+  .node-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .node-port { margin-top: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 3px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); width: fit-content; color: var(--fg); }
+  .detail-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .detail-grid { grid-template-columns: 1fr; } }
+  .code-box { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; line-height: 1.65; overflow-x: auto; border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .card-info { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; width: fit-content; background: var(--accent-soft); color: var(--accent); }
+  .card-info ul { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.4px; line-height: 1.45; }
+  .card-info li { padding: 6px 9px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 1.1</span>
+        <span class="fig-title">Ciclo HTTP/HTTPS en pilas LAMP y LEMP (Nginx + PHP-FPM + MariaDB)</span>
+      </div>
+      <div class="controls" role="group" aria-label="Pasos del ciclo LEMP">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Cliente HTTPS</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Nginx / Apache</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. PHP-FPM</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. MariaDB</button>
+        <button class="btn step-btn" data-step="4" type="button" aria-pressed="false">5. Respuesta HTML</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const NODES = [
+    { tag: 'Cliente', title: 'Navegador / curl', desc: 'Inicia handshake TLS y envía petición GET o POST.', port: 'TCP 443 · HTTPS' },
+    { tag: 'Servidor Web', title: 'Nginx / Apache 2.4', desc: 'Sirve estáticos y delega .php vía FastCGI.', port: 'TCP 80/443' },
+    { tag: 'Motor Servidor', title: 'PHP-FPM 8.5/8.6', desc: 'Compila en OPcache y ejecuta el guion PHP.', port: 'FastCGI :9000' },
+    { tag: 'Almacén Datos', title: 'MariaDB 12 LTS', desc: 'Resuelve consultas SQL preparadas en red interna.', port: 'TCP 3306 (priv.)' }
+  ];
+  const STEPS = [
+    {
+      active: [0], done: [],
+      pill: 'Fase 1 · Resolución DNS + Handshake TLS',
+      code: 'GET /catalogo.php?cat=servidores HTTP/2\nHost: intranet.asir.local\nAccept: text/html,application/xhtml+xml\nCookie: PHPSESSID=9f4a8e2c...',
+      points: [
+        'El navegador resuelve el dominio y negocia cifrado <strong>TLS 1.3</strong> en el puerto <code>443</code>.',
+        'Las peticiones en claro por el puerto <code>80</code> reciben redirección permanente <code>301</code> a HTTPS.'
+      ],
+      caption: '<strong>1. Petición cliente:</strong> el cliente nunca accede al código fuente PHP ni a la base de datos; solo intercambia mensajes HTTP cifrados con el servidor web.'
+    },
+    {
+      active: [1], done: [0],
+      pill: 'Fase 2 · Enrutamiento en Nginx / Apache',
+      code: 'location ~ \\.php$ {\n  include fastcgi_params;\n  fastcgi_pass php:9000;\n  fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n}',
+      points: [
+        'Si el recurso es estático (<code>.css</code>, <code>.png</code>, <code>.js</code>), Nginx o Apache lo devuelve al instante sin invocar a PHP.',
+        'Si es dinámico (<code>.php</code>), reenvía la petición al pool de <strong>PHP-FPM</strong> mediante socket Unix o TCP <code>9000</code>.'
+      ],
+      caption: '<strong>2. Servidor web:</strong> en LEMP (Nginx + PHP-FPM) y en Apache moderno (<code>mpm_event</code> + <code>proxy_fcgi</code>), el servidor web queda desacoplado del intérprete PHP.'
+    },
+    {
+      active: [2], done: [0, 1],
+      pill: 'Fase 3 · Ejecución aislada en PHP-FPM',
+      code: '$stmt = $pdo->prepare(\n  "SELECT nombre, ip FROM servidores WHERE rol = :rol"\n);\n$stmt->execute([":rol" => $rol]);\n$filas = $stmt->fetchAll();',
+      points: [
+        '<strong>OPcache</strong> evita recompilar el código PHP en cada petición, reduciendo CPU y latencia.',
+        'Los procesos <code>www-data</code> ejecutan la lógica de negocio con permisos mínimos y leen credenciales desde variables de entorno.'
+      ],
+      caption: '<strong>3. Procesamiento en servidor:</strong> el intérprete PHP evalúa variables, sesiones y lógica de negocio y prepara la consulta a la base de datos.'
+    },
+    {
+      active: [3], done: [0, 1, 2],
+      pill: 'Fase 4 · Consulta en red privada a MariaDB',
+      code: '-- Usuario de aplicación con mínimo privilegio\nGRANT SELECT, INSERT, UPDATE, DELETE\n  ON inventario_web.* TO \'app_user\'@\'172.20.0.%\';\n-- Puerto 3306 NO expuesto a Internet',
+      points: [
+        'MariaDB escucha únicamente en la interfaz interna o red privada de contenedores (nunca expuesto al exterior).',
+        'Devuelve el conjunto de filas a PHP-FPM para que genere la salida estructurada en HTML5 o JSON.'
+      ],
+      caption: '<strong>4. Base de datos:</strong> aislar el SGBD en una red interna y usar un usuario dedicado por aplicación reduce drásticamente la superficie de ataque.'
+    },
+    {
+      active: [0, 1], done: [2, 3],
+      pill: 'Fase 5 · Respuesta HTML5 + Cabeceras de seguridad',
+      code: 'HTTP/2 200 OK\nContent-Type: text/html; charset=UTF-8\nStrict-Transport-Security: max-age=31536000\nX-Content-Type-Options: nosniff\nX-Frame-Options: SAMEORIGIN',
+      points: [
+        'El cliente recibe únicamente <strong>HTML5 renderizable</strong> (jamás las etiquetas <code>&lt;?php ... ?&gt;</code> ni consultas SQL).',
+        'Las cabeceras de seguridad endurecen el navegador frente a <em>clickjacking</em>, <em>MIME sniffing</em> y degradación a HTTP.'
+      ],
+      caption: '<strong>5. Respuesta al navegador:</strong> el ciclo se cierra en milisegundos; el servidor registra el resultado en <code>access.log</code> y posibles incidencias en <code>error.log</code>.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    const nodesHtml = NODES.map((n, k) => {
+      const cls = st.active.includes(k) ? 'node active' : (st.done.includes(k) ? 'node done' : 'node');
+      return `<div class="${cls}"><span class="node-tag">${n.tag}</span><span class="node-title">${n.title}</span><span class="node-desc">${n.desc}</span><span class="node-port">${n.port}</span></div>`;
+    }).join('');
+    document.getElementById('stage').innerHTML = `
+      <div class="flow">${nodesHtml}</div>
+      <div class="detail-grid">
+        <div class="code-box">${st.code.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</div>
+        <div class="card-info">
+          <span class="pill">${st.pill}</span>
+          <ul>${st.points.map(p => `<li>${p}</li>`).join('')}</ul>
+        </div>
+      </div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud01-lamp-lemp', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

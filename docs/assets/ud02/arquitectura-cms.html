@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Arquitectura por capas de un Gestor de Contenidos (CMS)</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+    --purple: #7c3aed; --purple-soft: rgba(124, 58, 237, 0.12);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+    --purple: #a78bfa; --purple-soft: rgba(167, 139, 250, 0.18);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 720px) { .stage { grid-template-columns: 1fr; } }
+  .layers { display: flex; flex-direction: column; gap: 8px; }
+  .layer { background: var(--card); border: 1.5px solid var(--border); border-radius: 10px; padding: 11px 13px; display: flex; justify-content: space-between; align-items: center; gap: 10px; transition: all 200ms var(--ease); opacity: 0.58; }
+  .layer.active { opacity: 1; border-color: var(--accent); background: var(--accent-soft); }
+  .layer-left { display: flex; flex-direction: column; gap: 2px; }
+  .layer-title { font-size: 13px; font-weight: 700; }
+  .layer-sub { font-size: 11.8px; color: var(--muted); }
+  .layer-badge { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); white-space: nowrap; }
+  .detail { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .detail h3 { font-size: 14px; color: var(--accent); }
+  .detail p { font-size: 12.6px; line-height: 1.55; color: var(--fg); }
+  .kv { display: flex; flex-direction: column; gap: 6px; }
+  .kv-row { font-size: 12.2px; padding: 7px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+  .kv-row strong { color: var(--fg); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 2.1</span>
+        <span class="fig-title">Separación de responsabilidades en un CMS moderno</span>
+      </div>
+      <div class="controls" role="group" aria-label="Capas del CMS">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Presentación</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Extensiones</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Núcleo (Core)</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Datos y Medios</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const LAYERS = [
+    { title: 'Capa de Presentación (Temas / Plantillas)', sub: 'Diseño visual, menús, bloques y CSS adaptable', badge: 'themes/' },
+    { title: 'Capa de Extensiones (Plugins / Módulos)', sub: 'Comercio, SEO, caché, formularios, 2FA, idiomas', badge: 'plugins/' },
+    { title: 'Núcleo del CMS (Core)', sub: 'Enrutamiento, autenticación, API REST y sistema de hooks', badge: 'core (intocable)' },
+    { title: 'Persistencia (Base de datos + Medios)', sub: 'Contenido estructurado en SQL + archivos subidos en disco', badge: 'MariaDB + uploads/' }
+  ];
+  const DETAILS = [
+    {
+      h: 'Presentación desacoplada del contenido',
+      p: 'Cambiar el aspecto completo de un portal no obliga a reescribir artículos ni páginas: el tema consulta los datos y los maqueta dinámicamente.',
+      kv: [
+        '<strong>Ejemplos:</strong> Block Themes (<code>theme.json</code>) en WordPress, Twig en Drupal o Boost en Moodle.',
+        '<strong>Buena práctica ASIR:</strong> personalizar siempre mediante un <em>child theme</em> para no perder cambios en actualizaciones.'
+      ],
+      caption: '<strong>1. Temas y plantillas:</strong> desacoplan la estética corporativa del repositorio de contenidos, permitiendo rediseños rápidos sin migración de textos.'
+    },
+    {
+      h: 'Extensibilidad controlada mediante complementos',
+      p: 'Los plugins o módulos añaden capacidades de negocio sin modificar el núcleo del CMS, enganchándose a puntos de extensión (<em>hooks</em>).',
+      kv: [
+        '<strong>Riesgo principal:</strong> instalar demasiados plugins o extensiones abandonadas amplía la superficie de ataque y degrada el rendimiento.',
+        '<strong>Criterio de selección:</strong> verificar última actualización, compatibilidad PHP y auditorías CVE.'
+      ],
+      caption: '<strong>2. Extensiones y módulos:</strong> aportan gran agilidad funcional, pero exigen inventario, actualización periódica y política de mínimo número de plugins.'
+    },
+    {
+      h: 'Núcleo estable y actualizable',
+      p: 'Gestiona la autenticación, los roles, la seguridad base, las consultas a base de datos y las APIs internas. Nunca debe modificarse manualmente.',
+      kv: [
+        '<strong>Mantenimiento:</strong> aplicar actualizaciones de seguridad menores de inmediato y probar versiones mayores en <em>staging</em>.',
+        '<strong>Verificación:</strong> en WordPress se valida la integridad con <code>wp core verify-checksums</code>.'
+      ],
+      caption: '<strong>3. Núcleo (Core):</strong> mantener intactos los archivos del núcleo permite actualizar parches de seguridad en segundos sin romper personalizaciones.'
+    },
+    {
+      h: 'Doble persistencia: BD relacional + ficheros',
+      p: 'Un CMS no guarda toda su información en un solo sitio: los textos, usuarios y opciones viven en MariaDB/PostgreSQL, mientras que imágenes y PDFs residen en disco.',
+      kv: [
+        '<strong>Consecuencia operativa:</strong> una copia de seguridad incompleta (solo BD o solo ficheros) deja el sitio corrupto.',
+        '<strong>Permisos:</strong> restringir escritura únicamente a la carpeta de subidas (<code>uploads/</code> o <code>moodledata/</code>) y prohibir ejecutar PHP dentro de ella.'
+      ],
+      caption: '<strong>4. Datos y medios:</strong> comprender esta doble persistencia es la base para planificar copias de seguridad íntegras, migraciones y endurecimiento.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const d = DETAILS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="layers">${LAYERS.map((l, k) => `<div class="layer ${k === i ? 'active' : ''}"><div class="layer-left"><span class="layer-title">${l.title}</span><span class="layer-sub">${l.sub}</span></div><span class="layer-badge">${l.badge}</span></div>`).join('')}</div>
+      <div class="detail"><h3>${d.h}</h3><p>${d.p}</p><div class="kv">${d.kv.map(x => `<div class="kv-row">${x}</div>`).join('')}</div></div>`;
+    document.getElementById('caption').innerHTML = d.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % DETAILS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= DETAILS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud02-arquitectura-cms', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

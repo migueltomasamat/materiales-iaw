@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 360" width="260" height="360" role="img" aria-label="Portada Síntesis 2022">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#064e3b"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect width="260" height="360" rx="10" fill="url(#bg2)"/>
+  <rect x="0" y="0" width="16" height="360" fill="#043326"/>
+  <rect x="30" y="28" width="112" height="24" rx="4" fill="#a7f3d0" fill-opacity="0.22"/>
+  <text x="40" y="44" font-family="system-ui,sans-serif" font-size="11" font-weight="700" fill="#d1fae5">SÍNTESIS · 2.ª ED.</text>
+  <text x="30" y="102" font-family="system-ui,sans-serif" font-size="19" font-weight="800" fill="#ffffff">Implantación de</text>
+  <text x="30" y="128" font-family="system-ui,sans-serif" font-size="19" font-weight="800" fill="#ffffff">aplicaciones web</text>
+  <text x="30" y="156" font-family="system-ui,sans-serif" font-size="13" font-weight="500" fill="#d1fae5">CFGS Informática · ASIR</text>
+  <rect x="30" y="180" width="200" height="2" fill="#6ee7b7" fill-opacity="0.5"/>
+  <text x="30" y="212" font-family="system-ui,sans-serif" font-size="12" fill="#ecfdf5">Servidores · CMS · PHP · BD</text>
+  <text x="30" y="294" font-family="system-ui,sans-serif" font-size="12.5" font-weight="700" fill="#ffffff">María del Pilar</text>
+  <text x="30" y="312" font-family="system-ui,sans-serif" font-size="12.5" font-weight="700" fill="#ffffff">Paredes Colmenar</text>
+  <text x="30" y="338" font-family="ui-monospace,monospace" font-size="10" fill="#a7f3d0">ISBN 978-84-9171-350-0</text>
+</svg>

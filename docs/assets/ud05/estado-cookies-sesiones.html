@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Mantenimiento del estado en HTTP: Cookies seguras vs. Sesiones</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .stage { grid-template-columns: 1fr; } }
+  .col { background: var(--card); border: 1.5px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .col.hl { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .col h4 { font-size: 12.6px; color: var(--accent); }
+  .kv { font-size: 12.2px; padding: 7px 10px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: pre-wrap; }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 5.2</span>
+        <span class="fig-title">Mantenimiento del estado en HTTP: Cookies seguras y Sesiones PHP</span>
+      </div>
+      <div class="controls" role="group" aria-label="Ciclo de sesión">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Login y SID</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Nueva petición</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Cookie preferencias</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Logout seguro</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const STEPS = [
+    {
+      cTitle: 'Cliente (Navegador) — Recibe Set-Cookie', cHl: true,
+      cBody: 'Set-Cookie: PHPSESSID=8k2f9a...;\n  Path=/; Secure; HttpOnly; SameSite=Lax',
+      sTitle: 'Servidor (Almacén de sesiones / Redis)', sHl: true,
+      sBody: 'session_regenerate_id(true);\n$_SESSION["uid"] = 42;\n$_SESSION["rol"] = "admin";\n// Guardado en /var/lib/php/sessions/sess_8k2f9a...',
+      caption: '<strong>1. Inicio de sesión seguro:</strong> tras verificar credenciales, se regenera el ID (<code>session_regenerate_id(true)</code>) contra fijación de sesión; el cliente solo recibe el identificador, nunca el rol.'
+    },
+    {
+      cTitle: 'Cliente — Envía Cookie automáticamente', cHl: true,
+      cBody: 'GET /panel.php HTTP/2\nCookie: PHPSESSID=8k2f9a...',
+      sTitle: 'Servidor — Recupera $_SESSION', sHl: true,
+      sBody: 'session_start();\nif (($_SESSION["rol"] ?? "") !== "admin") {\n  http_response_code(403); exit;\n}',
+      caption: '<strong>2. Peticiones posteriores:</strong> HTTP carece de memoria, pero el navegador adjunta <code>PHPSESSID</code> automáticamente y PHP restaura los datos confiables desde el servidor.'
+    },
+    {
+      cTitle: 'Cookie de preferencias (no sensible)', cHl: true,
+      cBody: 'setcookie("tema", "oscuro", [\n  "expires"  => time() + 86400 * 30,\n  "path"     => "/",\n  "secure"   => true,\n  "httponly" => true,\n  "samesite" => "Lax",\n]);',
+      sTitle: 'Regla de oro: ¿Cookie o Sesión?', sHl: false,
+      sBody: '• Cookie en cliente: idioma, tema, preferencias.\n• Sesión en servidor: usuario autenticado, rol, carrito, token CSRF.\n// El cliente puede editar cualquier cookie.',
+      caption: '<strong>3. Cookies vs. sesiones:</strong> las cookies se almacenan en el navegador (máx. ~4 KB) y sirven para preferencias; los datos de autorización viven siempre en sesión de servidor.'
+    },
+    {
+      cTitle: 'Cliente — Cookie invalidada', cHl: true,
+      cBody: 'Set-Cookie: PHPSESSID=deleted;\n  Expires=Thu, 01-Jan-1970 00:00:01 GMT',
+      sTitle: 'Servidor — Destrucción completa', sHl: true,
+      sBody: '$_SESSION = [];\nsetcookie(session_name(), "", time() - 42000, "/");\nsession_destroy();\nheader("Location: /login.php");',
+      caption: '<strong>4. Cierre de sesión completo:</strong> vaciar <code>$_SESSION</code>, expirar la cookie en el navegador y llamar a <code>session_destroy()</code> elimina todo rastro de la sesión.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="col ${st.cHl ? 'hl' : ''}"><h4>${st.cTitle}</h4><div class="kv">${st.cBody}</div></div>
+      <div class="col ${st.sHl ? 'hl' : ''}"><h4>${st.sTitle}</h4><div class="kv">${st.sBody}</div></div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud05-cookies-sesiones', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

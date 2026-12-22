@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Transacciones ACID en PHP PDO: commit vs. rollBack</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --err: #dc2626; --err-soft: rgba(220, 38, 38, 0.12);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --err: #f87171; --err-soft: rgba(248, 113, 113, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .state-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 640px) { .state-row { grid-template-columns: 1fr; } }
+  .box { background: var(--card); border: 1.5px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+  .box.ok { border-color: var(--ok); background: var(--ok-soft); }
+  .box.err { border-color: var(--err); background: var(--err-soft); }
+  .box.hl { border-color: var(--accent); background: var(--accent-soft); }
+  .blabel { font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--muted); }
+  .bval { font-size: 18px; font-weight: 800; margin-top: 3px; }
+  .code { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; line-height: 1.65; overflow-x: auto; white-space: pre; border: 1px solid var(--border); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 6.2</span>
+        <span class="fig-title">Atomicidad con transacciones PDO: transferencia de licencias (InnoDB)</span>
+      </div>
+      <div class="controls" role="group" aria-label="Estados transacción PDO">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Inicio</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Descuento</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Fallo + rollBack()</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Éxito + commit()</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const STEPS = [
+    {
+      a: '10 licencias', b: '4 licencias', st: 'BEGIN (pendiente)', cls: 'hl',
+      code: '$pdo->beginTransaction();\n// Motor InnoDB desactiva autocommit para esta conexión.\n// Ningún otro usuario ve cambios intermedios hasta commit().',
+      caption: '<strong>1. Inicio de transacción:</strong> <code>beginTransaction()</code> agrupa varias sentencias SQL en una única unidad lógica indivisible (todo o nada).'
+    },
+    {
+      a: '7 licencias (-3)', b: '4 licencias', st: 'En curso (sin confirmar)', cls: 'hl',
+      code: '$pdo->prepare("UPDATE aulas SET licencias = licencias - :n WHERE id = :orig")\n    ->execute([":n" => 3, ":orig" => 1]);\n// Paso 1 ejecutado temporalmente; falta sumar al aula destino.',
+      caption: '<strong>2. Operación intermedia:</strong> si el servidor fallara aquí sin transacciones, desaparecerían 3 licencias; con transacciones, este cambio aún es provisional.'
+    },
+    {
+      a: '10 licencias (restaurado)', b: '4 licencias', st: 'ROLLBACK ejecutado', cls: 'err',
+      code: 'catch (Throwable $e) {\n  if ($pdo->inTransaction()) {\n    $pdo->rollBack();   // Deshace el descuento anterior\n  }\n  error_log("Error transacción: " . $e->getMessage());\n}',
+      caption: '<strong>3. Fallo controlado y rollBack():</strong> ante cualquier excepción en el segundo paso (p. ej. aula destino inexistente), <code>rollBack()</code> devuelve la base de datos exactamente al estado inicial.'
+    },
+    {
+      a: '7 licencias', b: '7 licencias (+3)', st: 'COMMIT confirmado', cls: 'ok',
+      code: '$pdo->prepare("UPDATE aulas SET licencias = licencias + :n WHERE id = :dest")\n    ->execute([":n" => 3, ":dest" => 2]);\n$pdo->commit();  // Ambos cambios quedan persistentes a la vez',
+      caption: '<strong>4. Confirmación atómica (commit):</strong> cuando todas las sentencias concluyen sin error, <code>commit()</code> hace permanentes y visibles todos los cambios de forma simultánea.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="state-row">
+        <div class="box"><div class="blabel">Aula Origen (ID 1)</div><div class="bval">${st.a}</div></div>
+        <div class="box"><div class="blabel">Aula Destino (ID 2)</div><div class="bval">${st.b}</div></div>
+        <div class="box ${st.cls}"><div class="blabel">Estado Transacción</div><div class="bval">${st.st}</div></div>
+      </div>
+      <div class="code">${st.code}</div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud06-pdo-transacciones', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

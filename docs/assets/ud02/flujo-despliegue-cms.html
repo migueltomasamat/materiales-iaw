@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Ciclo de implantación de un CMS en producción</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .stepper { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  @media (max-width: 720px) { .stepper { grid-template-columns: 1fr 1fr; } }
+  .step-card { background: var(--card); border: 1.5px solid var(--border); border-radius: 9px; padding: 10px; transition: all 200ms var(--ease); opacity: 0.52; }
+  .step-card.active { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .step-card.done { opacity: 0.9; border-color: var(--ok); }
+  .num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); }
+  .step-card.active .num { color: var(--accent); }
+  .step-card.done .num { color: var(--ok); }
+  .stitle { font-size: 12.6px; font-weight: 700; margin-top: 3px; }
+  .bottom { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .bottom { grid-template-columns: 1fr; } }
+  .cmd { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; line-height: 1.65; overflow-x: auto; white-space: pre; border: 1px solid var(--border); }
+  .checks { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .checks h4 { font-size: 12.5px; color: var(--accent); margin-bottom: 8px; }
+  .checks ul { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.3px; }
+  .checks li { padding: 6px 9px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 2.2</span>
+        <span class="fig-title">Flujo profesional de implantación de un CMS (ejemplo WordPress con WP-CLI)</span>
+      </div>
+      <div class="controls" role="group" aria-label="Etapas de despliegue CMS">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. BD</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Servidor/TLS</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Instalación</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Endurecimiento</button>
+        <button class="btn step-btn" data-step="4" type="button" aria-pressed="false">5. Verificación</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const PHASES = ['1. Base de datos', '2. VirtualHost + TLS', '3. Instalador / CLI', '4. Ajustes iniciales', '5. Auditoría'];
+  const STEPS = [
+    {
+      cmd: 'CREATE DATABASE cms_instituto\n  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\nCREATE USER \'wp_instituto\'@\'%\' IDENTIFIED BY \'***\';\nGRANT ALL PRIVILEGES ON cms_instituto.* TO \'wp_instituto\'@\'%\';\nFLUSH PRIVILEGES;',
+      title: 'Requisitos previos de datos',
+      checks: [
+        'Codificación obligatoria <code>utf8mb4</code> para acentos, símbolos y emojis.',
+        'Usuario dedicado exclusivamente a esa base de datos (nunca <code>root</code>).'
+      ],
+      caption: '<strong>1. Preparar la base de datos:</strong> cada CMS implantado dispone de su propia base de datos y cuenta dedicada para aislar fallos.'
+    },
+    {
+      cmd: 'server {\n  listen 443 ssl http2;\n  server_name portal.asir.local;\n  root /var/www/portal;\n  index index.php;\n  location / { try_files $uri $uri/ /index.php?$args; }\n  location ~* /(?:uploads|files)/.*\\.php$ { deny all; }\n}',
+      title: 'Configuración de servidor web',
+      checks: [
+        'Reescritura activa (<code>try_files</code> en Nginx o <code>mod_rewrite</code> en Apache) para URLs amigables.',
+        'Ejecución PHP bloqueada dentro de <code>wp-content/uploads/</code>.'
+      ],
+      caption: '<strong>2. Servidor y HTTPS:</strong> configurar el sitio virtual y el certificado TLS antes de lanzar el asistente evita exponer contraseñas en texto plano.'
+    },
+    {
+      cmd: 'wp core download --locale=es_ES\nwp config create --dbname=cms_instituto \\\n  --dbuser=wp_instituto --dbpass="$DB_PASS" --dbprefix=asir_\nwp core install --url="https://portal.asir.local" \\\n  --title="Portal ASIR" --admin_user="gestor_asir" \\\n  --admin_email="admin@asir.local"',
+      title: 'Instalación reproducible',
+      checks: [
+        'Prefijo de tablas personalizado (<code>asir_</code>) y cuenta administradora distinta de <code>admin</code>.',
+        'Claves criptográficas <em>AUTH_KEY/SALT</em> generadas automáticamente.'
+      ],
+      caption: '<strong>3. Instalación automatizada:</strong> frente al asistente web manual, <strong>WP-CLI</strong> o Docker Compose permiten repetir el despliegue de forma idéntica y sin errores.'
+    },
+    {
+      cmd: 'wp option update timezone_string "Europe/Madrid"\nwp rewrite structure "/%postname%/" --hard\nwp config set DISALLOW_FILE_EDIT true --raw\nwp post delete 1 2 --force   # Elimina contenido de ejemplo',
+      title: 'Parámetros iniciales y endurecimiento',
+      checks: [
+        'Zona horaria, idioma y enlaces permanentes amigables para SEO y usabilidad.',
+        '<code>DISALLOW_FILE_EDIT</code> desactiva la edición de código PHP desde el navegador.'
+      ],
+      caption: '<strong>4. Configuración inicial:</strong> inmediatamente tras instalar se fijan enlaces permanentes, zona horaria, permisos de ficheros (<code>644</code>/<code>755</code>) y se eliminan datos de prueba.'
+    },
+    {
+      cmd: 'curl -I https://portal.asir.local\nwp core verify-checksums\nwp site health status\n# Comprobar logs: tail -n 30 /var/log/nginx/error.log',
+      title: 'Comprobación operativa',
+      checks: [
+        'HTTPS activo sin contenido mixto, inicio de sesión verificado y subida de medios operativa.',
+        'Salud del sitio sin advertencias críticas de PHP, REST API ni tareas programadas.'
+      ],
+      caption: '<strong>5. Verificación final:</strong> ningún despliegue se da por terminado hasta probar accesos, revisar logs y validar el panel de salud del CMS.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="stepper">${PHASES.map((p, k) => `<div class="step-card ${k === i ? 'active' : (k < i ? 'done' : '')}"><div class="num">FASE 0${k+1}</div><div class="stitle">${p}</div></div>`).join('')}</div>
+      <div class="bottom">
+        <div class="cmd">${st.cmd}</div>
+        <div class="checks"><h4>${st.title}</h4><ul>${st.checks.map(c => `<li>${c}</li>`).join('')}</ul></div>
+      </div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud02-despliegue-cms', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

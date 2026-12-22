@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Arquitectura multicontenedor con Docker Compose</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+    --purple: #7c3aed; --purple-soft: rgba(124, 58, 237, 0.12);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+    --purple: #a78bfa; --purple-soft: rgba(167, 139, 250, 0.18);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 740px) { .stage { grid-template-columns: 1fr; } }
+  .topo { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .net-box { border: 1.5px dashed var(--border); border-radius: 9px; padding: 10px; transition: all 200ms var(--ease); }
+  .net-box.hl { border-color: var(--accent); background: var(--accent-soft); }
+  .net-box.hl-ok { border-color: var(--ok); background: var(--ok-soft); }
+  .net-label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 8px; display: block; }
+  .net-box.hl .net-label { color: var(--accent); }
+  .net-box.hl-ok .net-label { color: var(--ok); }
+  .svc-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .svc { background: var(--surface); border: 1.5px solid var(--border); border-radius: 8px; padding: 9px 10px; transition: all 200ms var(--ease); }
+  .svc.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .svc.vol { border-color: var(--warn); background: var(--warn-soft); }
+  .svc-name { font-weight: 700; font-size: 12.8px; display: block; }
+  .svc-meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
+  .code-panel { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.65; overflow-x: auto; border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 1.2</span>
+        <span class="fig-title">Aislamiento de servicios, redes y volúmenes en Docker Compose</span>
+      </div>
+      <div class="controls" role="group" aria-label="Capas de Docker Compose">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Red pública</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Red interna</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Volúmenes</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Secretos (.env)</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const STEPS = [
+    {
+      pubHl: 'hl', privHl: '', act: ['web'], vol: false,
+      yaml: 'services:\n  nginx:\n    image: nginx:1.30-alpine\n    ports:\n      - "80:80"\n      - "443:443"\n    networks: [frontend, backend]\n    volumes:\n      - ./src:/var/www/html:ro\n      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro',
+      caption: '<strong>1. Red pública (frontend):</strong> únicamente el servidor web o proxy inverso expone puertos (<code>80/443</code>) al anfitrión; los archivos estáticos se montan en solo lectura (<code>:ro</code>).'
+    },
+    {
+      pubHl: '', privHl: 'hl-ok', act: ['php', 'db'], vol: false,
+      yaml: 'networks:\n  frontend:\n  backend:\n    internal: true   # Sin salida directa a Internet\n\n  mariadb:\n    image: mariadb:12\n    networks: [backend]\n    healthcheck:\n      test: ["CMD", "healthcheck.sh", "--connect"]',
+      caption: '<strong>2. Red interna (backend):</strong> PHP-FPM y MariaDB se resuelven mutuamente por nombre DNS interno (<code>db:3306</code>, <code>php:9000</code>) sin publicar puertos en el host.'
+    },
+    {
+      pubHl: '', privHl: '', act: ['db'], vol: true,
+      yaml: 'volumes:\n  db_data:           # Volumen gestionado por Docker\n\n  mariadb:\n    volumes:\n      - db_data:/var/lib/mysql\n  # Al recrear contenedores con docker compose up -d,\n  # los datos de MariaDB permanecen intactos.',
+      caption: '<strong>3. Persistencia con volúmenes:</strong> los contenedores son efímeros; almacenar <code>/var/lib/mysql</code> en un volumen nombrado evita perder datos al actualizar imágenes.'
+    },
+    {
+      pubHl: 'hl', privHl: 'hl-ok', act: ['web', 'php', 'db'], vol: true,
+      yaml: '# Archivo .env (excluido en .gitignore)\nMYSQL_DATABASE=iaw_app\nMYSQL_USER=app_user\nMYSQL_PASSWORD=cambia_esta_clave_segura\n\n# En compose.yml se referencia como:\n#   MARIADB_PASSWORD: ${MYSQL_PASSWORD}',
+      caption: '<strong>4. Configuración externa (.env):</strong> las credenciales nunca se escriben en <code>compose.yml</code> ni se suben a Git; solo se versiona <code>.env.example</code> como plantilla.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    const cls = id => 'svc' + (st.act.includes(id) ? ' active' : '');
+    document.getElementById('stage').innerHTML = `
+      <div class="topo">
+        <div class="net-box ${st.pubHl}">
+          <span class="net-label">RED: frontend (acceso externo 80/443)</span>
+          <div class="svc-row">
+            <div class="${cls('web')}"><span class="svc-name">nginx (proxy/web)</span><span class="svc-meta">ports: 80, 443</span></div>
+            <div class="svc"><span class="svc-name">Certificados TLS</span><span class="svc-meta">./certs → :ro</span></div>
+          </div>
+        </div>
+        <div class="net-box ${st.privHl}">
+          <span class="net-label">RED: backend (internal: true · sin puertos expuestos)</span>
+          <div class="svc-row">
+            <div class="${cls('php')}"><span class="svc-name">php-fpm</span><span class="svc-meta">php:8.5-fpm (:9000)</span></div>
+            <div class="${cls('db')}"><span class="svc-name">mariadb</span><span class="svc-meta">mariadb:12 (:3306)</span></div>
+          </div>
+        </div>
+        <div class="svc ${st.vol ? 'vol' : ''}">
+          <span class="svc-name">Volúmenes persistentes + .env</span>
+          <span class="svc-meta">db_data:/var/lib/mysql · ./src:/var/www/html · .env (fuera de Git)</span>
+        </div>
+      </div>
+      <div class="code-panel">${st.yaml}</div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud01-docker-stack', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

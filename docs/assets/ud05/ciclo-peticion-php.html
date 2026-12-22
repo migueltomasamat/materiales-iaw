@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Ciclo de vida de un guion PHP en el servidor</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .stage { grid-template-columns: 1fr; } }
+  .pane { background: var(--card); border: 1.5px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .pane.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .ptitle { font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+  .pane.active .ptitle { color: var(--accent); }
+  .code { background: var(--code-bg); color: var(--code-fg); border-radius: 8px; padding: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; line-height: 1.6; overflow-x: auto; white-space: pre; }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 5.1</span>
+        <span class="fig-title">Del código PHP en servidor al documento HTML5 en el navegador</span>
+      </div>
+      <div class="controls" role="group" aria-label="Pasos ejecución PHP">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Petición POST</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Validación PHP</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Escape XSS</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. HTML resultante</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const STEPS = [
+    {
+      lTitle: 'Navegador → Servidor (Petición HTTP)', lAct: true,
+      lCode: 'POST /estado.php HTTP/2\nContent-Type: application/x-www-form-urlencoded\n\nhost=srv-web-01&rol=%3Cscript%3Ealert(1)%3C/script%3E',
+      rTitle: 'Servidor PHP (Superglobales pobladas)', rAct: false,
+      rCode: '$_SERVER["REQUEST_METHOD"] === "POST"\n$_POST = [\n  "host" => "srv-web-01",\n  "rol"  => "<script>alert(1)<\\/script>"\n];',
+      caption: '<strong>1. Paso de parámetros:</strong> los campos del formulario llegan al servidor y PHP los expone en <code>$_POST</code> (o <code>$_GET</code> en la URL). Toda entrada externa es potencialmente maliciosa.'
+    },
+    {
+      lTitle: 'Validación estricta en PHP 8.x', lAct: false,
+      lCode: 'declare(strict_types=1);\n$host = trim((string)($_POST["host"] ?? ""));\n$rol  = trim((string)($_POST["rol"]  ?? ""));\nif (!preg_match("/^[a-z0-9-]+$/i", $host)) {\n  $errores[] = "Nombre de host no válido.";\n}',
+      rTitle: 'Estado en memoria del servidor', rAct: true,
+      rCode: '$host    = "srv-web-01"   // Válido\n$rol     = "<script>alert(1)<\\/script>"\n$errores = []             // Listo para escapar',
+      caption: '<strong>2. Validación en servidor:</strong> nunca confíes únicamente en atributos HTML5 (<code>required</code>, <code>pattern</code>), ya que el cliente puede saltárselos con <code>curl</code> o DevTools.'
+    },
+    {
+      lTitle: 'Plantilla PHP con escape obligatorio', lAct: true,
+      lCode: 'function e(string $v): string {\n  return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8");\n}\n?>\n<p>Host: <strong><?= e($host) ?></strong></p>\n<p>Rol: <?= e($rol) ?></p>',
+      rTitle: 'Conversión segura de caracteres', rAct: true,
+      rCode: 'Entrada:  <script>alert(1)<\\/script>\nSalida:   &lt;script&gt;alert(1)&lt;/script&gt;\n\n// El navegador muestra el texto literal\n// y NO ejecuta ningún código JavaScript.',
+      caption: '<strong>3. Prevención de XSS:</strong> escapar toda salida dinámica con <code>htmlspecialchars(..., ENT_QUOTES, "UTF-8")</code> neutraliza ataques <em>Cross-Site Scripting</em>.'
+    },
+    {
+      lTitle: 'Código PHP (NUNCA visible al cliente)', lAct: false,
+      lCode: '// Permanece en el servidor:\n// - credenciales\n// - lógica de negocio\n// - validaciones internas',
+      rTitle: 'Documento HTML5 recibido por el navegador', rAct: true,
+      rCode: '<!doctype html>\n<html lang="es"><body>\n  <p>Host: <strong>srv-web-01</strong></p>\n  <p>Rol: &lt;script&gt;alert(1)&lt;/script&gt;</p>\n</body></html>',
+      caption: '<strong>4. Respuesta HTML5 pura:</strong> al pulsar «Ver código fuente» en el navegador solo aparece el HTML resultante; todo rastro de PHP ha sido procesado en el servidor.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="pane ${st.lAct ? 'active' : ''}"><div class="ptitle">${st.lTitle}</div><div class="code">${esc(st.lCode)}</div></div>
+      <div class="pane ${st.rAct ? 'active' : ''}"><div class="ptitle">${st.rTitle}</div><div class="code">${esc(st.rCode)}</div></div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud05-ciclo-php', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

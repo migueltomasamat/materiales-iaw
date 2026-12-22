@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Control de acceso, cuotas y compartición segura en ofimática web</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; }
+  .matrix { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 12.4px; }
+  .matrix th, .matrix td { padding: 9px 11px; border-bottom: 1px solid var(--border); text-align: left; }
+  .matrix th { background: var(--surface); font-size: 11.5px; text-transform: uppercase; color: var(--muted); }
+  .matrix tr.hl td { background: var(--accent-soft); font-weight: 600; }
+  .pill-ok { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--ok-soft); color: var(--ok); }
+  .pill-warn { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--warn-soft); color: var(--warn); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 4.2</span>
+        <span class="fig-title">Matriz de permisos, cuotas y seguridad en una nube colaborativa</span>
+      </div>
+      <div class="controls" role="group" aria-label="Perfiles de acceso">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Administración</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Grupo Sistemas</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Grupo Alumnado</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Enlace externo</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const ROWS = [
+    { role: 'Admin TI', cuota: '50 GB', auth: '2FA TOTP obligatorio', perms: 'Gestión global, cuotas, auditoría y apps', badge: 'ok', btxt: 'Control total' },
+    { role: 'Grupo Sistemas (Docentes)', cuota: '20 GB / usuario', auth: '2FA TOTP obligatorio', perms: 'Lectura/escritura en carpetas de equipo y compartición', badge: 'ok', btxt: 'Edición + Compartir' },
+    { role: 'Grupo Alumnado (2.º ASIR)', cuota: '2 GB / usuario', auth: 'Contraseña robusta + 2FA', perms: 'Edición colaborativa en prácticas; sin enlaces públicos abiertos', badge: 'warn', btxt: 'Restringido' },
+    { role: 'Invitado (Enlace público)', cuota: '0 GB (sin cuenta)', auth: 'Clave + caducidad 7 días', perms: 'Solo lectura o buzón de subida (File Drop) sin borrado', badge: 'warn', btxt: 'Temporal' }
+  ];
+  const CAPTIONS = [
+    '<strong>1. Administración:</strong> utiliza cuentas separadas para tareas diarias y administración, aplicando 2FA obligatorio y revisando periódicamente los registros de auditoría.',
+    '<strong>2. Grupos departamentales:</strong> asignar permisos sobre <em>Group Folders</em> por grupo (y no usuario a usuario) simplifica altas, bajas y cambios de departamento.',
+    '<strong>3. Cuotas y mínimo privilegio:</strong> limitar la cuota por perfil evita que un único usuario agote el disco del servidor y bloquee la base de datos.',
+    '<strong>4. Compartición externa controlada:</strong> todo enlace público debe exigir fecha de caducidad, contraseña y deshabilitar descarga o edición si no es estrictamente necesaria.'
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    document.getElementById('stage').innerHTML = `
+      <table class="matrix">
+        <thead><tr><th>Perfil / Grupo</th><th>Cuota</th><th>Autenticación</th><th>Permisos efectivos</th><th>Nivel</th></tr></thead>
+        <tbody>${ROWS.map((r, k) => `<tr class="${k === i ? 'hl' : ''}"><td>${r.role}</td><td>${r.cuota}</td><td>${r.auth}</td><td>${r.perms}</td><td><span class="pill-${r.badge}">${r.btxt}</span></td></tr>`).join('')}</tbody>
+      </table>`;
+    document.getElementById('caption').innerHTML = CAPTIONS[i];
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % ROWS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= ROWS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud04-control-acceso', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

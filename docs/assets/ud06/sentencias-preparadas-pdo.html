@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Prevención de SQL Injection con sentencias preparadas PDO</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --err: #dc2626; --err-soft: rgba(220, 38, 38, 0.12);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --err: #f87171; --err-soft: rgba(248, 113, 113, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .status { padding: 9px 12px; border-radius: 9px; font-size: 12.6px; font-weight: 700; border: 1px solid var(--border); }
+  .status.err { background: var(--err-soft); color: var(--err); border-color: var(--err); }
+  .status.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+  .split { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .split { grid-template-columns: 1fr; } }
+  .code { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.6px; line-height: 1.65; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); }
+  .result { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 12.4px; line-height: 1.55; }
+  .result h4 { font-size: 12.5px; margin-bottom: 6px; color: var(--accent); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 6.1</span>
+        <span class="fig-title">Concatenación vulnerable frente a sentencias preparadas PDO</span>
+      </div>
+      <div class="controls" role="group" aria-label="Comparativa SQLi vs PDO">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Ataque SQLi</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. PDO prepare()</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. PDO execute()</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const STEPS = [
+    {
+      cls: 'err', banner: '❌ VULNERABLE: concatenar entrada del usuario altera la gramática SQL',
+      code: '// Entrada atacante: $_POST["user"] = "admin\' OR \'1\'=\'1\' -- "\n$sql = "SELECT id, rol FROM usuarios WHERE user = \'" . $_POST["user"] . "\'";\n\n// SQL realmente ejecutado en MariaDB:\nSELECT id, rol FROM usuarios WHERE user = \'admin\' OR \'1\'=\'1\' -- \'',
+      h: 'Consecuencia en MariaDB',
+      res: 'La condición <code>OR \'1\'=\'1\'</code> es siempre verdadera y el comentario <code>--</code> anula el resto de la consulta: <strong>el atacante inicia sesión sin contraseña</strong> o extrae toda la tabla.',
+      caption: '<strong>1. Inyección SQL (OWASP A03):</strong> ocurre al mezclar código SQL y datos en una misma cadena de texto; nunca concatenes variables dentro de una sentencia SQL.'
+    },
+    {
+      cls: 'ok', banner: '✅ SEGURO (Fase 1 · prepare): MariaDB compila la estructura SQL con marcadores',
+      code: '// Conexión con emulación desactivada:\n$pdo = new PDO($dsn, $user, $pass, [\n  PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,\n  PDO::ATTR_EMULATE_PREPARES => false,\n]);\n$stmt = $pdo->prepare(\n  "SELECT id, hash_pwd, rol FROM usuarios WHERE user = :user"\n);',
+      h: 'Qué ocurre en el SGBD',
+      res: 'MariaDB analiza y compila el árbol sintáctico de la consulta <strong>antes de recibir ningún dato</strong>. El marcador <code>:user</code> únicamente podrá alojar un valor escalar literal.',
+      caption: '<strong>2. Compilación separada:</strong> con <code>ATTR_EMULATE_PREPARES => false</code>, la preparación se realiza de forma nativa en el servidor MariaDB.'
+    },
+    {
+      cls: 'ok', banner: '✅ SEGURO (Fase 2 · execute): la cadena atacante se trata como texto literal',
+      code: '$stmt->execute([":user" => $_POST["user"]]);\n$fila = $stmt->fetch(PDO::FETCH_ASSOC);\nif ($fila && password_verify($_POST["pwd"], $fila["hash_pwd"])) {\n  // Acceso legítimo concedido\n}',
+      h: 'Resultado seguro',
+      res: 'MariaDB busca literalmente un usuario llamado <code>admin\' OR \'1\'=\'1\' -- </code>. Al no existir, devuelve <strong>0 filas</strong> y el ataque queda completamente neutralizado.',
+      caption: '<strong>3. Separación código / datos:</strong> combinar sentencias preparadas con <code>password_verify()</code> y mínimo privilegio en el usuario SQL cierra el vector de ataque principal.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="status ${st.cls}">${st.banner}</div>
+      <div class="split">
+        <div class="code">${esc(st.code)}</div>
+        <div class="result"><h4>${st.h}</h4><p>${st.res}</p></div>
+      </div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud06-pdo-sqli', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

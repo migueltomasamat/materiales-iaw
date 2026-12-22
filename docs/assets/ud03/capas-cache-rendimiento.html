@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Capas de caché y optimización de rendimiento en un CMS</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+    --err: #dc2626; --err-soft: rgba(220, 38, 38, 0.12);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+    --err: #f87171; --err-soft: rgba(248, 113, 113, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .bars { display: flex; flex-direction: column; gap: 9px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .bar-row { display: grid; grid-template-columns: 165px 1fr 82px; gap: 10px; align-items: center; font-size: 12.2px; }
+  @media (max-width: 600px) { .bar-row { grid-template-columns: 1fr; gap: 4px; } }
+  .bar-track { height: 14px; background: var(--surface); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 400ms var(--ease); }
+  .bar-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; text-align: right; font-size: 11.8px; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 600px) { .metrics { grid-template-columns: 1fr; } }
+  .mcard { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+  .mlabel { font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--muted); }
+  .mval { font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--accent); }
+  .msub { font-size: 11.8px; color: var(--muted); margin-top: 2px; }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 3.2</span>
+        <span class="fig-title">Impacto de las capas de caché en la latencia (TTFB) de un CMS</span>
+      </div>
+      <div class="controls" role="group" aria-label="Niveles de caché">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Sin caché</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. + OPcache</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. + Redis</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. + Caché página</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const STEPS = [
+    {
+      ttfb: '420 ms', rps: '28 req/s', queries: '45 SQL / pet.',
+      bars: [
+        { label: 'Compilación PHP', pct: 35, ms: '145 ms', col: 'var(--err)' },
+        { label: 'Consultas MariaDB', pct: 48, ms: '205 ms', col: 'var(--warn)' },
+        { label: 'Renderizado HTML + Red', pct: 17, ms: '70 ms', col: 'var(--accent)' }
+      ],
+      caption: '<strong>1. Sin optimización:</strong> cada visitante fuerza a compilar cientos de archivos PHP y ejecutar decenas de consultas SQL repetitivas, saturando CPU rápidamente.'
+    },
+    {
+      ttfb: '285 ms', rps: '52 req/s', queries: '45 SQL / pet.',
+      bars: [
+        { label: 'PHP (con OPcache)', pct: 8, ms: '30 ms', col: 'var(--ok)' },
+        { label: 'Consultas MariaDB', pct: 48, ms: '205 ms', col: 'var(--warn)' },
+        { label: 'Renderizado HTML + Red', pct: 12, ms: '50 ms', col: 'var(--accent)' }
+      ],
+      caption: '<strong>2. PHP OPcache activo:</strong> el <em>bytecode</em> compilado permanece en memoria RAM compartida, eliminando la lectura y análisis repetitivo del disco.'
+    },
+    {
+      ttfb: '115 ms', rps: '140 req/s', queries: '6 SQL / pet.',
+      bars: [
+        { label: 'PHP (con OPcache)', pct: 8, ms: '30 ms', col: 'var(--ok)' },
+        { label: 'Objetos en Redis + BD', pct: 11, ms: '45 ms', col: 'var(--ok)' },
+        { label: 'Renderizado HTML + Red', pct: 10, ms: '40 ms', col: 'var(--accent)' }
+      ],
+      caption: '<strong>3. Caché de objetos (Redis):</strong> las opciones frecuentes, menús y sesiones se leen desde memoria en microsegundos, aliviando la carga sobre MariaDB.'
+    },
+    {
+      ttfb: '18 ms', rps: '1.250 req/s', queries: '0 SQL (HIT)',
+      bars: [
+        { label: 'FastCGI / Page Cache', pct: 3, ms: '6 ms', col: 'var(--ok)' },
+        { label: 'Consultas MariaDB', pct: 0, ms: '0 ms', col: 'var(--ok)' },
+        { label: 'Compresión Brotli + HTTP/2', pct: 4, ms: '12 ms', col: 'var(--accent)' }
+      ],
+      caption: '<strong>4. Caché de página completa (Nginx FastCGI Cache):</strong> para tráfico anónimo, el servidor entrega HTML ya generado sin invocar PHP ni MariaDB, multiplicando la capacidad.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="metrics">
+        <div class="mcard"><div class="mlabel">TTFB orientativo</div><div class="mval">${st.ttfb}</div><div class="msub">Tiempo al primer byte</div></div>
+        <div class="mcard"><div class="mlabel">Capacidad (wrk)</div><div class="mval">${st.rps}</div><div class="msub">Peticiones por segundo</div></div>
+        <div class="mcard"><div class="mlabel">Carga en BD</div><div class="mval">${st.queries}</div><div class="msub">Consultas a MariaDB</div></div>
+      </div>
+      <div class="bars">${st.bars.map(b => `<div class="bar-row"><span>${b.label}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(b.pct, 2)}%;background:${b.col}"></div></div><span class="bar-val">${b.ms}</span></div>`).join('')}</div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud03-cache-rendimiento', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>

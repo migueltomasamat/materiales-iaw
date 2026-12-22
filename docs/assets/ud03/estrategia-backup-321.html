@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Estrategia de copias de seguridad 3-2-1 y restauración íntegra</title>
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --surface: #f8fafc; --card: #ffffff; --border: #e2e8f0;
+    --fg: #0f172a; --muted: #64748b; --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.12);
+    --ok: #059669; --ok-soft: rgba(5, 150, 105, 0.12); --ok-fg: #ffffff;
+    --warn: #d97706; --warn-soft: rgba(217, 119, 6, 0.14);
+  }
+  body[data-theme="dark"] {
+    --surface: #1b1e25; --card: #21252e; --border: #2e3440;
+    --fg: #f1f5f9; --muted: #94a3b8; --code-bg: #101318; --code-fg: #e2e8f0;
+    --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, 0.18);
+    --ok: #34d399; --ok-soft: rgba(52, 211, 153, 0.16); --ok-fg: #052e16;
+    --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.18);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  .wrap { width: 100%; padding: 2px; }
+  .shell { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .fig-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .fig-title { font-size: 14px; font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .btn { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: all 180ms var(--ease); }
+  .btn:hover { border-color: var(--accent); color: var(--fg); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+  body[data-theme="dark"] .btn[aria-pressed="true"] { color: #0b1220; }
+  .btn.play { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .btn.play:hover, .btn.play[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: var(--ok-fg); }
+  .stage { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .rule-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 680px) { .rule-grid { grid-template-columns: 1fr; } }
+  .rcard { background: var(--card); border: 1.5px solid var(--border); border-radius: 10px; padding: 12px; transition: all 200ms var(--ease); opacity: 0.56; }
+  .rcard.active { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .rcard.ok { opacity: 1; border-color: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+  .big { font-size: 24px; font-weight: 800; color: var(--accent); line-height: 1; }
+  .rcard.ok .big { color: var(--ok); }
+  .rtitle { font-size: 13px; font-weight: 700; margin-top: 6px; }
+  .rdesc { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+  .code { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; line-height: 1.65; overflow-x: auto; white-space: pre; border: 1px solid var(--border); }
+  .footer { display: block; padding: 12px 18px; background: var(--card); border-top: 1px solid var(--border); font-size: 12.8px; line-height: 1.5; }
+  .footer strong { color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shell">
+    <div class="topbar">
+      <div class="title-group">
+        <span class="fig-tag">FIG. 3.1</span>
+        <span class="fig-title">Regla 3-2-1 y ciclo completo de copia de seguridad y restauración de un CMS</span>
+      </div>
+      <div class="controls" role="group" aria-label="Pasos de backup y restauración">
+        <button class="btn play" id="playBtn" type="button" aria-pressed="false">▶ Play</button>
+        <button class="btn step-btn" data-step="0" type="button" aria-pressed="true">1. Volcado BD + Archivos</button>
+        <button class="btn step-btn" data-step="1" type="button" aria-pressed="false">2. Regla 3-2-1</button>
+        <button class="btn step-btn" data-step="2" type="button" aria-pressed="false">3. Integridad y Cron</button>
+        <button class="btn step-btn" data-step="3" type="button" aria-pressed="false">4. Restauración</button>
+      </div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="footer" id="caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const CARDS = [
+    { big: '3', title: '3 copias de los datos', desc: '1 copia en producción + 2 respaldos consistentes (BD + ficheros).' },
+    { big: '2', title: '2 soportes diferentes', desc: 'Disco/NAS local + almacenamiento distinto o cifrado externo.' },
+    { big: '1', title: '1 copia fuera de sede', desc: 'Ubicación remota / nube S3 inmutable ante incendios o ransomware.' }
+  ];
+  const STEPS = [
+    {
+      hl: [0], mode: 'active',
+      code: '# 1. Volcado consistente de MariaDB (sin bloquear tablas InnoDB)\nmariadb-dump --single-transaction --routines --triggers \\\n  -u wp_backup -p cms_instituto | gzip > /backups/db_2026-12-22.sql.gz\n# 2. Empaquetado de wp-content y wp-config.php\ntar -czf /backups/files_2026-12-22.tar.gz /var/www/portal/wp-content /var/www/portal/wp-config.php',
+      caption: '<strong>1. Copia coherente (BD + ficheros):</strong> respaldar solo el disco o solo SQL rompe la integridad del CMS; <code>--single-transaction</code> garantiza una instantánea limpia.'
+    },
+    {
+      hl: [0, 1, 2], mode: 'active',
+      code: '# Sincronización cifrada a repositorio externo (ej. rclone / restic / Borg)\nrestic -r s3:https://backups.asir.local/cms backup /backups/\nrestic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune',
+      caption: '<strong>2. Regla 3-2-1 y retención:</strong> combinar copias diarias, semanales y mensuales fuera del servidor principal protege frente a borrados accidentales, fallos de disco y <em>ransomware</em>.'
+    },
+    {
+      hl: [1, 2], mode: 'active',
+      code: '# Verificación de integridad con hash SHA-256\nsha256sum /backups/*_2026-12-22.* > /backups/SHA256SUMS\n# Programación diaria en cron a las 03:15\n15 3 * * * /usr/local/sbin/backup-cms.sh >> /var/log/backup-cms.log 2>&1',
+      caption: '<strong>3. Automatización y verificación:</strong> toda copia debe automatizarse con <code>cron</code> o <em>systemd timers</em> y comprobar su integridad mediante sumas criptográficas.'
+    },
+    {
+      hl: [0, 1, 2], mode: 'ok',
+      code: '# Simulacro de restauración en entorno de pruebas\nsha256sum -c /backups/SHA256SUMS\ngunzip -c /backups/db_2026-12-22.sql.gz | mariadb -u wp_instituto -p cms_instituto\ntar -xzf /backups/files_2026-12-22.tar.gz -C /\nwp search-replace "https://prod.asir.local" "https://staging.asir.local"',
+      caption: '<strong>4. Restauración verificada:</strong> una copia de seguridad que nunca se ha restaurado no es una copia; probarla permite medir realmente el <strong>RPO</strong> y el <strong>RTO</strong>.'
+    }
+  ];
+  let idx = 0, timer = null;
+  const btns = Array.from(document.querySelectorAll('.step-btn'));
+  const playBtn = document.getElementById('playBtn');
+  function render(i) {
+    idx = i;
+    btns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const st = STEPS[i];
+    document.getElementById('stage').innerHTML = `
+      <div class="rule-grid">${CARDS.map((c, k) => `<div class="rcard ${st.hl.includes(k) ? st.mode : ''}"><div class="big">${c.big}</div><div class="rtitle">${c.title}</div><div class="rdesc">${c.desc}</div></div>`).join('')}</div>
+      <div class="code">${st.code}</div>`;
+    document.getElementById('caption').innerHTML = st.caption;
+    notifyHeight();
+  }
+  function stopPlay() {
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.setAttribute('aria-pressed', 'false');
+    playBtn.textContent = '▶ Play';
+  }
+  playBtn.addEventListener('click', () => {
+    if (timer) { stopPlay(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render((idx + 1) % STEPS.length); return; }
+    playBtn.setAttribute('aria-pressed', 'true');
+    playBtn.textContent = '⏸ Pausa';
+    render(0);
+    timer = setInterval(() => { if (idx >= STEPS.length - 1) { stopPlay(); return; } render(idx + 1); }, 2000);
+  });
+  btns.forEach(b => b.addEventListener('click', () => { stopPlay(); render(Number(b.dataset.step)); }));
+  function notifyHeight() {
+    window.parent.postMessage({ type: 'anatomy-resize', id: 'ud03-backup-321', height: Math.ceil(document.querySelector('.wrap').getBoundingClientRect().height) + 4 }, '*');
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'anatomy-theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light'; notifyHeight(); }
+  });
+  new ResizeObserver(notifyHeight).observe(document.querySelector('.wrap'));
+  render(0);
+})();
+</script>
+</body>
+</html>
